@@ -22,6 +22,8 @@ const TABLE_COLUMNS = {
   Invoices: {
     ...CURRENCY_COLUMNS,
     paymentMethod: { type: DataTypes.STRING(20), allowNull: true, defaultValue: null },
+    itbisRetentionRate: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    isrRetentionRate: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   },
   FiscalNotes: CURRENCY_COLUMNS,
   Quotes: CURRENCY_COLUMNS,

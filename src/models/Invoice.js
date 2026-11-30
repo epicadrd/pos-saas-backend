@@ -149,6 +149,20 @@ export const Invoice = sequelize.define("Invoice", {
     defaultValue: 0,
   },
 
+  // Porcentaje retenido: ITBIS 0 o 100; ISR 0, 3 o 15. Las facturas
+  // anteriores guardan 0 y, si tienen retención, eran 100% y 15%
+  itbisRetentionRate: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    defaultValue: 0,
+  },
+
+  isrRetentionRate: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    defaultValue: 0,
+  },
+
   total: {
     type: DataTypes.DECIMAL(12, 2),
     allowNull: false,

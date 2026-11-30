@@ -252,6 +252,43 @@ const INVOICE_TYPES = [
 // con la tasa de la factura (ver utils/currencyAmounts.js)
 export const INVOICE_CURRENCIES = ["DOP", "USD"];
 
+/*
+ * Retenciones que aplica el cliente al pagar: ITBIS 100% e ISR 3% o 15%
+ * del subtotal. Sin porcentajes en la petición (versión anterior de la
+ * app) se usan 100% y 15%, como antes.
+ */
+const ITBIS_RETENTION_RATES = [0, 100];
+const ISR_RETENTION_RATES = [0, 3, 15];
+
+const calculateRetentions = (body, { subtotal, tax }) => {
+  let itbisRate = 0;
+  let isrRate = 0;
+
+  if (body.applyRetentions === true) {
+    const hasRates =
+      body.itbisRetentionRate !== undefined || body.isrRetentionRate !== undefined;
+
+    itbisRate = hasRates
+      ? ITBIS_RETENTION_RATES.includes(Number(body.itbisRetentionRate)) ? Number(body.itbisRetentionRate) : 0
+      : 100;
+    isrRate = hasRates
+      ? ISR_RETENTION_RATES.includes(Number(body.isrRetentionRate)) ? Number(body.isrRetentionRate) : 0
+      : 15;
+  }
+
+  const itbisRetention = roundMoney((tax * itbisRate) / 100);
+  const isrRetention = roundMoney((subtotal * isrRate) / 100);
+
+  return {
+    applyRetentions: itbisRate > 0 || isrRate > 0,
+    itbisRetentionRate: itbisRate,
+    isrRetentionRate: isrRate,
+    itbisRetention,
+    isrRetention,
+    totalRetentions: roundMoney(itbisRetention + isrRetention),
+  };
+};
+
 // Cómo pagó el cliente; se imprime en la factura (opcional)
 export const INVOICE_PAYMENT_METHODS = ["cash", "card", "transfer", "payment_link"];
 
@@ -448,10 +485,8 @@ export const createInvoice = async (req, res) => {
     const subtotal = roundMoney(normalizedItems.reduce((acc, i) => acc + Number(i.subtotal || 0), 0));
     const tax = roundMoney(normalizedItems.reduce((acc, i) => acc + Number(i.tax || 0), 0));
     const { currency, exchangeRate } = parseInvoiceCurrency(req.body);
-    const applyRetentions = req.body.applyRetentions === true;
-    const itbisRetention = applyRetentions ? roundMoney(tax) : 0;
-    const isrRetention = applyRetentions ? roundMoney(subtotal * 0.15) : 0;
-    const totalRetentions = roundMoney(itbisRetention + isrRetention);
+    const retentions = calculateRetentions(req.body, { subtotal, tax });
+    const { totalRetentions } = retentions;
 
     const total = roundMoney(subtotal + tax - totalRetentions);
     const paid = isDraft ? 0 : sanitizeNumber(amountPaid);
@@ -496,10 +531,7 @@ export const createInvoice = async (req, res) => {
         exchangeRate,
         paymentMethod: parsePaymentMethod(req.body.paymentMethod),
         taxBasePercent,
-        applyRetentions,
-        itbisRetention,
-        isrRetention,
-        totalRetentions,
+        ...retentions,
         total,
         amountPaid: paid,
         balance: roundMoney(total - paid),
@@ -635,11 +667,8 @@ export const updateDraftInvoice = async (req, res) => {
     const subtotal = roundMoney(normalizedItems.reduce((acc, item) => acc + Number(item.subtotal || 0), 0));
     const tax = roundMoney(normalizedItems.reduce((acc, item) => acc + Number(item.tax || 0), 0));
     const { currency, exchangeRate } = parseInvoiceCurrency(req.body);
-    const applyRetentions = req.body.applyRetentions === true;
-
-    const itbisRetention = applyRetentions ? roundMoney(tax) : 0;
-    const isrRetention = applyRetentions ? roundMoney(subtotal * 0.15) : 0;
-    const totalRetentions = roundMoney(itbisRetention + isrRetention);
+    const retentions = calculateRetentions(req.body, { subtotal, tax });
+    const { totalRetentions } = retentions;
 
     const total = roundMoney(subtotal + tax - totalRetentions);
 
@@ -664,10 +693,7 @@ export const updateDraftInvoice = async (req, res) => {
         exchangeRate,
         paymentMethod: parsePaymentMethod(req.body.paymentMethod),
         taxBasePercent,
-        applyRetentions,
-        itbisRetention,
-        isrRetention,
-        totalRetentions,
+        ...retentions,
         total,
         amountPaid: 0,
         balance: total,
