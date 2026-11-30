@@ -5,6 +5,7 @@ import {
   Invoice,
   PosSale,
   FiscalNote,
+  PurchaseVoucher,
   FiscalSequence,
   FiscalNumberUsage,
 } from "../models/index.js";
@@ -42,6 +43,8 @@ const DOCUMENT_MODELS = {
   pos_sale: PosSale,
   // Notas de crédito (E34) y débito (E33)
   fiscal_note: FiscalNote,
+  // Comprobantes de compras (E41)
+  purchase_voucher: PurchaseVoucher,
 };
 
 export class FiscalNumberError extends Error {

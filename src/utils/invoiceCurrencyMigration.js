@@ -27,6 +27,11 @@ const TABLE_COLUMNS = {
   },
   FiscalNotes: CURRENCY_COLUMNS,
   Quotes: CURRENCY_COLUMNS,
+  // Retenciones del comprobante de compras (E41) para el 606
+  Expenses: {
+    itbisRetention: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    isrRetention: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+  },
 };
 
 export const ensureInvoiceCurrencyColumns = async (sequelize) => {

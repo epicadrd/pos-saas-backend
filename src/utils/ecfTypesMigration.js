@@ -14,7 +14,7 @@ const ENUM_CHANGES = [
   {
     table: "FiscalNumberUsages",
     column: "documentType",
-    values: ["invoice", "pos_sale", "fiscal_note"],
+    values: ["invoice", "pos_sale", "fiscal_note", "purchase_voucher"],
     definition: "NOT NULL",
   },
 ];

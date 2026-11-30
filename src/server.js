@@ -51,6 +51,7 @@ import { ensureTaxBaseColumns } from "./utils/taxBaseMigration.js";
 import { ensureWebhookSecretColumns } from "./utils/receivedDocumentMigration.js";
 import { startECFStatusPoller } from "./services/ecfStatusPoller.js";
 import fiscalNoteRoutes from "./routes/fiscalNoteRoutes.js";
+import purchaseVoucherRoutes from "./routes/purchaseVoucherRoutes.js";
 import exchangeRateRoutes from "./routes/exchangeRateRoutes.js";
 
 dotenv.config();
@@ -170,6 +171,7 @@ app.use(
 app.use("/api/electronic-invoices", electronicInvoiceRoutes);
 app.use("/api/fiscal-sequences", fiscalSequenceRoutes);
 app.use("/api/fiscal-notes", fiscalNoteRoutes);
+app.use("/api/purchase-vouchers", purchaseVoucherRoutes);
 app.use("/api/exchange-rates", exchangeRateRoutes);
 app.use("/api/quotes", quoteRoutes);
 app.use("/api/delivery-notes", deliveryNoteRoutes);

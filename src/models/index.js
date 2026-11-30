@@ -31,6 +31,7 @@ import { ElectronicInvoicingRequest } from "./ElectronicInvoicingRequest.js";
 import { FiscalSequence } from "./FiscalSequence.js";
 import { FiscalNumberUsage } from "./FiscalNumberUsage.js";
 import { FiscalNote } from "./FiscalNote.js";
+import { PurchaseVoucher } from "./PurchaseVoucher.js";
 import { TenantMSellerCredential } from "./TenantMSellerCredential.js";
 import { ReceivedDocument } from "./ReceivedDocument.js";
 
@@ -194,9 +195,12 @@ FiscalNumberUsage.belongsTo(FiscalSequence, {
 Invoice.hasMany(FiscalNote, { foreignKey: "invoiceId", as: "fiscalNotes" });
 FiscalNote.belongsTo(Invoice, { foreignKey: "invoiceId", as: "invoice" });
 
+PurchaseVoucher.belongsTo(Expense, { foreignKey: "expenseId", as: "expense" });
+
 export {
   sequelize,
   FiscalNote,
+  PurchaseVoucher,
   Tenant,
   User,
   Product,

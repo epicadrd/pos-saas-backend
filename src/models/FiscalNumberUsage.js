@@ -50,7 +50,7 @@ export const FiscalNumberUsage = sequelize.define(
     },
 
     documentType: {
-      type: DataTypes.ENUM("invoice", "pos_sale", "fiscal_note"),
+      type: DataTypes.ENUM("invoice", "pos_sale", "fiscal_note", "purchase_voucher"),
       allowNull: false,
     },
 

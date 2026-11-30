@@ -6,6 +6,8 @@ import {
   PosSale,
   PosSaleItem,
   FiscalNote,
+  PurchaseVoucher,
+  Expense,
   FiscalSequence,
   ElectronicInvoice,
   ElectronicInvoicingRequest,
@@ -1246,6 +1248,12 @@ export const syncFiscalUsage = async (usage) => {
     });
 
     if (note) await persistFiscalNoteResult({ note, usage, result });
+  } else if (usage.documentType === "purchase_voucher") {
+    const voucher = await PurchaseVoucher.findOne({
+      where: { id: usage.documentId, tenantId: usage.tenantId },
+    });
+
+    if (voucher) await persistPurchaseVoucherResult({ voucher, usage, result });
   } else {
     const sale = await PosSale.findOne({
       where: { id: usage.documentId, tenantId: usage.tenantId },
@@ -1406,6 +1414,186 @@ export const emitFiscalNoteECF = async ({ tenantId, userId, noteId }) => {
     return { note, usage, response: result };
   } catch (error) {
     await markDocumentFailure(note, error);
+    throw error;
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Comprobante de compras (E41)                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Formato DGII para el tipo 41: el proveedor va en Comprador, la sección
+ * Retencion es obligatoria en cada línea (indicador 1 = agente de
+ * retención), el ISR retenido solo va en servicios (IndicadorBienoServicio
+ * 2) y el ITBIS retenido de una línea exenta va en cero. No llevan
+ * IndicadorEnvioDiferido ni TipoIngresos. El MontoTotal no descuenta las
+ * retenciones: van aparte en TotalITBISRetenido y TotalISRRetencion.
+ */
+const voucherLinesToDocument = (voucher) => {
+  const lines = (voucher.lines || []).map((line) => ({
+    item: { productName: line.productName },
+    kind: line.kind === "service" ? "service" : "good",
+    quantity: Number(line.quantity),
+    unitPrice: Number(line.unitPrice),
+    discountCents: 0,
+    amountCents: toCents(line.subtotal),
+    taxCents: toCents(line.tax),
+    rate: Number(line.taxRate || 0),
+    itbisRetentionCents: toCents(line.itbisRetention),
+    isrRetentionCents: toCents(line.isrRetention),
+  }));
+
+  for (const [index, line] of lines.entries()) {
+    const label = `Línea ${index + 1} (${line.item.productName || "producto"})`;
+
+    if (Math.abs(Math.round(line.quantity * line.unitPrice * 100) - line.amountCents) > 1) {
+      throw new FiscalNumberError(`${label}: el monto no cuadra con cantidad y precio.`);
+    }
+
+    if (line.rate !== 0 && !isSupportedItbisRate(line.rate)) {
+      throw new FiscalNumberError(`${label}: el ITBIS debe ser 18%, 16% o exento.`);
+    }
+
+    if (line.isrRetentionCents > 0 && line.kind !== "service") {
+      throw new FiscalNumberError(`${label}: la retención de ISR solo aplica a servicios.`);
+    }
+
+    if (line.rate === 0 && line.itbisRetentionCents > 0) {
+      throw new FiscalNumberError(`${label}: una línea exenta no lleva ITBIS retenido.`);
+    }
+  }
+
+  const totalCents = lines.reduce((acc, line) => acc + line.amountCents + line.taxCents, 0);
+
+  if (!lines.length || totalCents <= 0) {
+    throw new FiscalNumberError("El comprobante no tiene montos para enviar.");
+  }
+
+  return {
+    lines,
+    totalCents,
+    itbisRetentionCents: lines.reduce((acc, line) => acc + line.itbisRetentionCents, 0),
+    isrRetentionCents: lines.reduce((acc, line) => acc + line.isrRetentionCents, 0),
+  };
+};
+
+const buildPurchaseVoucherPayload = ({ voucher, tenant, document, eNcf, sequence }) => {
+  const onCredit = voucher.paymentStatus === "pending";
+  const hasTaxedLines = document.lines.some((line) => line.rate !== 0);
+
+  return {
+    ECF: {
+      Encabezado: {
+        Version: "1.0",
+        IdDoc: {
+          TipoeCF: "41",
+          eNCF: eNcf,
+          FechaVencimientoSecuencia: dateOnlyToDGII(sequence.expirationDate),
+          ...(hasTaxedLines ? { IndicadorMontoGravado: "0" } : {}),
+          TipoPago: onCredit ? "2" : "1",
+          ...(onCredit
+            ? { FechaLimitePago: dateOnlyToDGII(voucher.dueDate || voucher.voucherDate) }
+            : {}),
+        },
+        Emisor: {
+          RNCEmisor: digitsOnly(tenant.rnc),
+          RazonSocialEmisor: tenant.legalName || tenant.businessName,
+          DireccionEmisor: tenant.address || "Direccion no especificada",
+          FechaEmision: dateOnlyToDGII(voucher.voucherDate),
+        },
+        // En el E41 el "comprador" es el proveedor al que se le compra
+        Comprador: {
+          RNCComprador: digitsOnly(voucher.supplierRnc),
+          RazonSocialComprador: String(voucher.supplierName).trim().slice(0, 150),
+        },
+        Totales: {
+          ...formatTotals(sumByRate(document.lines), document.totalCents),
+          TotalITBISRetenido: fromCents(document.itbisRetentionCents),
+          TotalISRRetencion: fromCents(document.isrRetentionCents),
+        },
+      },
+      DetallesItems: {
+        Item: document.lines.map((line, index) => ({
+          NumeroLinea: String(index + 1),
+          IndicadorFacturacion: line.rate === 0 ? EXEMPT_INDICATOR : ITBIS_INDICATORS[line.rate],
+          Retencion: {
+            IndicadorAgenteRetencionoPercepcion: "1",
+            MontoITBISRetenido: fromCents(line.itbisRetentionCents),
+            ...(line.kind === "service" && line.isrRetentionCents > 0
+              ? { MontoISRRetenido: fromCents(line.isrRetentionCents) }
+              : {}),
+          },
+          NombreItem: String(line.item.productName || "Producto").slice(0, 80),
+          IndicadorBienoServicio: line.kind === "service" ? "2" : "1",
+          CantidadItem: line.quantity,
+          UnidadMedida: "43",
+          PrecioUnitarioItem: line.unitPrice,
+          MontoItem: fromCents(line.amountCents),
+        })),
+      },
+      FechaHoraFirma: "",
+    },
+  };
+};
+
+const persistPurchaseVoucherResult = async ({ voucher, usage, result }) => {
+  const sequence = await FiscalSequence.findByPk(usage.sequenceId, {
+    attributes: ["expirationDate"],
+  });
+
+  await voucher.update({
+    eNcf: usage.eNcf,
+    dgiiQrUrl: result?.qr_url || voucher.dgiiQrUrl,
+    securityCode: result?.securityCode || voucher.securityCode,
+    signedDate: result?.signedDate || voucher.signedDate,
+    sequenceExpirationDate: sequence?.expirationDate || voucher.sequenceExpirationDate,
+    electronicInvoiceStatus: getDisplayStatus(usage, result),
+  });
+
+  // El gasto queda con el e-NCF del comprobante para el 606
+  if (voucher.expenseId) {
+    await Expense.update(
+      { ncf: usage.eNcf },
+      { where: { id: voucher.expenseId, tenantId: voucher.tenantId } }
+    );
+  }
+
+  return voucher;
+};
+
+export const emitPurchaseVoucherECF = async ({ tenantId, userId, voucherId }) => {
+  const tenant = await getEmissionTenant(tenantId);
+
+  const voucher = await PurchaseVoucher.findOne({ where: { id: voucherId, tenantId } });
+
+  if (!voucher) throw new FiscalNumberError("Comprobante no encontrado.", 404);
+
+  if (!isValidTaxId(voucher.supplierRnc) || !String(voucher.supplierName || "").trim()) {
+    throw new FiscalNumberError(
+      "El comprobante de compras requiere el nombre y la cédula (11 dígitos) o RNC del proveedor."
+    );
+  }
+
+  try {
+    // Antes de reservar el número: un documento que no cuadra gastaría un e-NCF
+    const document = voucherLinesToDocument(voucher);
+
+    const { usage, result } = await emitFiscalDocument({
+      tenantId,
+      userId,
+      documentType: "purchase_voucher",
+      documentId: voucher.id,
+      tipoECF: "41",
+      buildPayload: ({ eNcf, sequence }) =>
+        buildPurchaseVoucherPayload({ voucher, tenant, document, eNcf, sequence }),
+    });
+
+    await persistPurchaseVoucherResult({ voucher, usage, result });
+
+    return { voucher, usage, response: result };
+  } catch (error) {
+    await markDocumentFailure(voucher, error);
     throw error;
   }
 };

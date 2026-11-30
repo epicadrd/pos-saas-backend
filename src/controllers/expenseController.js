@@ -1,5 +1,5 @@
 import { Op, fn, col } from "sequelize";
-import { Expense, ReceivedDocument, Supplier } from "../models/index.js";
+import { Expense, PurchaseVoucher, ReceivedDocument, Supplier } from "../models/index.js";
 import { logActivity } from "../utils/activityLogger.js";
 import {
   sanitizeString,
@@ -427,9 +427,9 @@ export const exportMonthlyExpenses = async (req, res) => {
         money(expense.total),
         money(expense.tax),
 
-        // Aventra todavía no almacena estos campos.
-        null, // Retención de renta
-        null, // ITBIS retenido
+        // Propina, ISC y otros impuestos: Aventra todavía no los almacena
+        money(expense.isrRetention) || null, // Retención de renta (E41)
+        money(expense.itbisRetention) || null, // ITBIS retenido (E41)
         null, // Propina legal
         null, // ISC
         null, // Otros impuestos
@@ -927,7 +927,21 @@ export const deleteExpense = async (req, res) => {
       });
     }
 
+    // El gasto de un comprobante de compras (E41) ya numerado es parte
+    // del 606; se corrige con el comprobante, no borrando el gasto
+    const voucher = await PurchaseVoucher.findOne({
+      where: { tenantId, expenseId: expense.id },
+      attributes: ["id", "eNcf"],
+    });
+
+    if (voucher?.eNcf) {
+      return res.status(409).json({
+        message: `Este gasto viene del comprobante de compras ${voucher.eNcf} y no se puede eliminar.`,
+      });
+    }
+
     await expense.destroy();
+    await voucher?.update({ expenseId: null });
 
     // Si venía de un comprobante recibido, vuelve a quedar pendiente
     await ReceivedDocument.update(

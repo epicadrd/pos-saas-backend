@@ -30,6 +30,10 @@ supplierId: {
   tax: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
   total: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
 
+  // Retenciones que hizo la empresa (comprobante de compras E41); van al 606
+  itbisRetention: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+  isrRetention: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+
   status: {
     type: DataTypes.ENUM("paid", "pending", "cancelled"),
     defaultValue: "paid",
