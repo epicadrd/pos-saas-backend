@@ -18,7 +18,7 @@ const ITBIS_RATES = [0, 16, 18];
 // ITBIS retenido a personas físicas: 100% (Norma 08-04) o 30% (Norma 02-05)
 const ITBIS_RETENTION_RATES = [0, 30, 100];
 // ISR retenido (art. 309): solo sobre servicios
-const ISR_RETENTION_RATES = [0, 2, 10, 15];
+const ISR_RETENTION_RATES = [0, 3, 10, 15];
 const PAYMENT_METHODS = ["cash", "card", "transfer", "check", "credit", "other"];
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
