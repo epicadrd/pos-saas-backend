@@ -253,12 +253,12 @@ const INVOICE_TYPES = [
 export const INVOICE_CURRENCIES = ["DOP", "USD"];
 
 /*
- * Retenciones que aplica el cliente al pagar: ITBIS 100% e ISR 3% o 15%
- * del subtotal. Sin porcentajes en la petición (versión anterior de la
+ * Retenciones que aplica el cliente al pagar: ITBIS 30% o 100% del ITBIS
+ * (Norma 02-05) e ISR 3%, 10% o 15% del subtotal (art. 309). Sin porcentajes en la petición (versión anterior de la
  * app) se usan 100% y 15%, como antes.
  */
-const ITBIS_RETENTION_RATES = [0, 100];
-const ISR_RETENTION_RATES = [0, 3, 15];
+const ITBIS_RETENTION_RATES = [0, 30, 100];
+const ISR_RETENTION_RATES = [0, 3, 10, 15];
 
 const calculateRetentions = (body, { subtotal, tax }) => {
   let itbisRate = 0;
