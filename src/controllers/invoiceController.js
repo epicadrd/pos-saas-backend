@@ -513,7 +513,6 @@ export const createInvoice = async (req, res) => {
     // sin depender de lo que vea el POS (que puede no conocer ese estado).
     // Queda marcada "e-CF no emitido" hasta que la DGII asigne el e-NCF.
     const emitsEcf = !isDraft && (await tenantEmitsEcf(tenant, transaction));
-    assertTaxBaseAllowsEcf(emitsEcf, taxBasePercent);
 
     const invoice = await Invoice.create(
       {
@@ -727,16 +726,6 @@ export const updateDraftInvoice = async (req, res) => {
   }
 };
 
-// El e-CF todavía no admite ITBIS sobre el 10% del monto (ver ecfEmissionService):
-// se frena antes de emitir para no dejar la factura emitida sin su e-CF
-const assertTaxBaseAllowsEcf = (emitsEcf, taxBasePercent) => {
-  if (emitsEcf && parseTaxBasePercent(taxBasePercent) !== 100) {
-    throw new Error(
-      "Con la facturación electrónica activa todavía no se puede emitir una factura con ITBIS 18% sobre el 10%. Guárdala como borrador o usa ITBIS 18%."
-    );
-  }
-};
-
 // La empresa emite e-CF: país DO, solicitud aceptada y facturación activada
 const tenantEmitsEcf = async (tenant, transaction) => {
   if (tenant?.country !== "DO" || tenant.electronicInvoicingEnabled !== true) {
@@ -831,7 +820,6 @@ export const issueDraftInvoice = async (req, res) => {
     // Queda marcada "e-CF no emitido" hasta que la DGII asigne el e-NCF.
     // Si el envío no llega a hacerse, la lista muestra el botón "Emitir e-CF".
     const emitsEcf = !invoice.eNcf && (await tenantEmitsEcf(tenant, transaction));
-    assertTaxBaseAllowsEcf(emitsEcf, invoice.taxBasePercent);
 
     await invoice.update(
       {

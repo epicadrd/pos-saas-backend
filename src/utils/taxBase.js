@@ -13,3 +13,13 @@ export const parseTaxBasePercent = (value) =>
 // Fracción del subtotal que paga ITBIS: 1 o 0.1
 export const taxBaseFactor = (taxBasePercent) =>
   parseTaxBasePercent(taxBasePercent) / 100;
+
+/*
+ * En el e-CF la DGII pide dividir cada operación de la Norma 07-07 en
+ * dos ítems: la parte exenta (90%) y la parte gravada (10%). Informe
+ * Técnico e-CF v1.0, sección 16. Montos en centavos.
+ */
+export const splitConstructionCents = (amountCents) => {
+  const taxedCents = Math.round(amountCents * (TAX_BASE_CONSTRUCTION / 100));
+  return { taxedCents, exemptCents: amountCents - taxedCents };
+};

@@ -14,6 +14,7 @@ import { todayInDR } from "../services/fiscalSequenceService.js";
 import { returnInvoiceStock } from "./invoiceController.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { sanitizeString, sanitizeNumber } from "../utils/sanitize.js";
+import { splitConstructionCents } from "../utils/taxBase.js";
 
 const VALID_CODES = { credit: ["1", "3"], debit: ["3"] };
 const ITBIS_RATES = [0, 16, 18];
@@ -47,16 +48,39 @@ const buildLine = ({ productName, quantity, unitPrice, discount = 0, taxRate }) 
   };
 };
 
-const copyInvoiceLines = (items) =>
-  items.map((item) =>
-    buildLine({
-      productName: item.productName || "Producto",
-      quantity: Number(item.quantity),
-      unitPrice: Number(item.unitPrice),
-      discount: Number(item.discount || 0),
-      taxRate: item.isTaxable === false ? 0 : Number(item.taxRate || 0),
-    })
-  );
+/*
+ * Copia las líneas de la factura para anularla completa. Si la factura
+ * lleva ITBIS sobre el 10% (Norma 07-07), cada línea gravada se divide en
+ * su parte exenta (90%) y gravada (10%), como en el e-CF de la factura,
+ * para que el ITBIS de la nota sea el mismo.
+ */
+const copyInvoiceLines = (items, { taxBasePercent } = {}) =>
+  items.flatMap((item) => {
+    const productName = item.productName || "Producto";
+    const taxRate = item.isTaxable === false ? 0 : Number(item.taxRate || 0);
+
+    if (Number(taxBasePercent) !== 10 || taxRate === 0) {
+      return [
+        buildLine({
+          productName,
+          quantity: Number(item.quantity),
+          unitPrice: Number(item.unitPrice),
+          discount: Number(item.discount || 0),
+          taxRate,
+        }),
+      ];
+    }
+
+    const { taxedCents, exemptCents } = splitConstructionCents(
+      Math.round(Number(item.subtotal) * 100)
+    );
+    const name = String(productName).slice(0, 60);
+
+    return [
+      buildLine({ productName: `${name} (90% exento)`, quantity: 1, unitPrice: exemptCents / 100, taxRate: 0 }),
+      buildLine({ productName: `${name} (10% gravado)`, quantity: 1, unitPrice: taxedCents / 100, taxRate }),
+    ].filter((line) => line.subtotal > 0);
+  });
 
 const parseRequestedLines = (items, { exemptOnly }) => {
   if (!Array.isArray(items) || !items.length) {
@@ -224,7 +248,7 @@ export const createFiscalNote = async (req, res) => {
     const exemptOnly = invoice.invoiceType === "special_regime";
     const lines =
       noteType === "credit" && modificationCode === "1"
-        ? copyInvoiceLines(invoice.items || [])
+        ? copyInvoiceLines(invoice.items || [], { taxBasePercent: invoice.taxBasePercent })
         : parseRequestedLines(req.body.items, { exemptOnly });
 
     const subtotal = roundMoney(lines.reduce((acc, line) => acc + line.subtotal, 0));

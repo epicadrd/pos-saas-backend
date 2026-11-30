@@ -26,6 +26,7 @@ import {
   todayInDR,
   dateOnlyToDGII,
 } from "./fiscalSequenceService.js";
+import { splitConstructionCents, taxBaseFactor } from "../utils/taxBase.js";
 
 // A partir de este monto la factura de consumo exige identificar al comprador
 const CONSUMER_ID_REQUIRED_FROM = 250000;
@@ -406,6 +407,9 @@ const prepareInvoiceDocument = (invoice, items) => {
     throw new FiscalNumberError("La factura no tiene productos.");
   }
 
+  // 1 normal; 0.1 con ITBIS sobre el 10% (Norma 07-07)
+  const baseFactor = taxBaseFactor(invoice.taxBasePercent);
+
   const lines = items.map((item, index) => {
     const quantity = Number(item.quantity || 0);
     const unitPrice = Number(item.unitPrice || 0);
@@ -428,9 +432,11 @@ const prepareInvoiceDocument = (invoice, items) => {
       );
     }
 
-    if (Math.abs(Math.round((amountCents * rate) / 100) - taxCents) > 1) {
+    if (Math.abs(Math.round((amountCents * rate * baseFactor) / 100) - taxCents) > 1) {
       throw new FiscalNumberError(
-        `${label}: el ITBIS no corresponde al ${rate}% del monto; no se envió a la DGII para no gastar un e-NCF. Contacta a soporte.`
+        `${label}: el ITBIS no corresponde al ${rate}%${
+          baseFactor === 1 ? "" : " sobre el 10%"
+        } del monto; no se envió a la DGII para no gastar un e-NCF. Contacta a soporte.`
       );
     }
 
@@ -456,6 +462,38 @@ const prepareInvoiceDocument = (invoice, items) => {
   }
 
   return { lines, totalCents };
+};
+
+/*
+ * Norma 07-07 (ITBIS sobre el 10%): cada línea gravada se envía como dos
+ * ítems, la parte exenta (90%) y la parte gravada (10%) con el ITBIS de la
+ * línea, como indica la DGII en el Informe Técnico e-CF (sección 16).
+ * Las líneas exentas quedan igual. El total no cambia.
+ */
+const splitConstructionLines = (document) => {
+  const lines = document.lines.flatMap((line) => {
+    if (line.rate === 0) return [line];
+
+    const { taxedCents, exemptCents } = splitConstructionCents(line.amountCents);
+    const name = String(line.item.productName || "Producto").slice(0, 60);
+    const part = (cents, suffix, rate, taxCents) => ({
+      ...line,
+      item: { ...line.item, productName: `${name} (${suffix})` },
+      quantity: 1,
+      unitPrice: fromCents(cents),
+      discountCents: 0,
+      amountCents: cents,
+      taxCents,
+      rate,
+    });
+
+    return [
+      part(exemptCents, "90% exento", 0, 0),
+      part(taxedCents, "10% gravado", line.rate, line.taxCents),
+    ].filter((item) => item.amountCents > 0);
+  });
+
+  return { ...document, lines };
 };
 
 // Agrupa las líneas por tasa para los totales del e-CF
@@ -1041,15 +1079,6 @@ export const emitInvoiceECF = async ({ tenantId, userId, invoiceId }) => {
     throw new FiscalNumberError("No puedes emitir e-CF de una factura anulada.");
   }
 
-  // El formato e-CF no permite ITBIS sobre una parte del monto: cada línea va
-  // al 18%, 16%, 0% o exenta. Falta confirmar con el contador cómo se reporta
-  // el 18% sobre el 10% (Norma 07-2007); mientras tanto no se envía.
-  if (Number(invoice.taxBasePercent || 100) !== 100) {
-    throw new FiscalNumberError(
-      "Esta factura lleva ITBIS 18% sobre el 10% del monto (Norma 07-2007). Por ahora Aventra no puede enviarla a la DGII como e-CF: emítela con el switch e-CF apagado o con ITBIS 18% normal, o contacta a soporte."
-    );
-  }
-
   const items = invoice.items || [];
 
   if (!items.length) {
@@ -1071,7 +1100,14 @@ export const emitInvoiceECF = async ({ tenantId, userId, invoiceId }) => {
 
   try {
     // Antes de reservar el número: un documento que no cuadra gastaría un e-NCF
-    const document = convertDocumentCurrency(prepareInvoiceDocument(invoice, items), invoice);
+    const prepared = prepareInvoiceDocument(invoice, items);
+
+    // Se divide antes de convertir de moneda: la conversión recalcula el
+    // ITBIS de cada línea con su tasa completa
+    const document = convertDocumentCurrency(
+      Number(invoice.taxBasePercent) === 10 ? splitConstructionLines(prepared) : prepared,
+      invoice
+    );
 
     if (tipoECF === "44" && document.lines.some((line) => line.rate !== 0)) {
       throw new FiscalNumberError(
