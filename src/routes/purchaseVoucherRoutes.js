@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createPurchaseVoucher,
+  getPurchaseVoucherStatus,
   getPurchaseVouchers,
   retryPurchaseVoucher,
 } from "../controllers/purchaseVoucherController.js";
@@ -14,5 +15,6 @@ const access = [protect, requireActiveSubscription, requireRole("master", "admin
 router.get("/", ...access, getPurchaseVouchers);
 router.post("/", ...access, createPurchaseVoucher);
 router.post("/:id/emit", ...access, retryPurchaseVoucher);
+router.post("/:id/status", ...access, getPurchaseVoucherStatus);
 
 export default router;

@@ -50,6 +50,8 @@ export const PurchaseVoucher = sequelize.define(
     securityCode: { type: DataTypes.STRING(30), allowNull: true },
     signedDate: { type: DataTypes.STRING(30), allowNull: true },
     sequenceExpirationDate: { type: DataTypes.DATEONLY, allowNull: true },
+    // Mensajes de la DGII de la última respuesta (rechazo, error, observaciones)
+    dgiiMessages: { type: DataTypes.TEXT, allowNull: true },
 
     createdBy: { type: DataTypes.INTEGER, allowNull: true },
   },

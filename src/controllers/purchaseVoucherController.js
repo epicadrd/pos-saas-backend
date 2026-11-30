@@ -4,7 +4,11 @@ import {
   PurchaseVoucher,
   Supplier,
 } from "../models/index.js";
-import { emitPurchaseVoucherECF, getEmissionTenant } from "../services/ecfEmissionService.js";
+import {
+  emitPurchaseVoucherECF,
+  getEmissionTenant,
+  refreshPurchaseVoucherStatus,
+} from "../services/ecfEmissionService.js";
 import { todayInDR } from "../services/fiscalSequenceService.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { sanitizeString, sanitizeNumber, sanitizeInteger } from "../utils/sanitize.js";
@@ -285,5 +289,20 @@ export const retryPurchaseVoucher = async (req, res) => {
   } catch (error) {
     console.log("RETRY PURCHASE VOUCHER ERROR:", error);
     return res.status(400).json({ message: error.message });
+  }
+};
+
+// Consulta el estado en la DGII y devuelve su mensaje (motivo del error)
+export const getPurchaseVoucherStatus = async (req, res) => {
+  try {
+    const result = await refreshPurchaseVoucherStatus({
+      tenantId: req.user.tenantId,
+      voucherId: req.params.id,
+    });
+
+    return res.json(result);
+  } catch (error) {
+    console.log("PURCHASE VOUCHER STATUS ERROR:", error);
+    return res.status(error.statusCode || 400).json({ message: error.message });
   }
 };

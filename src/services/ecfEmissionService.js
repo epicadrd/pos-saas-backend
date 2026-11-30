@@ -1585,6 +1585,7 @@ const persistPurchaseVoucherResult = async ({ voucher, usage, result }) => {
     signedDate: result?.signedDate || voucher.signedDate,
     sequenceExpirationDate: sequence?.expirationDate || voucher.sequenceExpirationDate,
     electronicInvoiceStatus: getDisplayStatus(usage, result),
+    dgiiMessages: (result && extractDgiiMessages(result)) || voucher.dgiiMessages,
   });
 
   // El gasto queda con el e-NCF del comprobante para el 606
@@ -1632,4 +1633,43 @@ export const emitPurchaseVoucherECF = async ({ tenantId, userId, voucherId }) =>
     await markDocumentFailure(voucher, error);
     throw error;
   }
+};
+
+/*
+ * Consulta en MSeller el estado actual de un E41 y lo guarda. "Error" en
+ * MSeller significa que no logró entregarlo a la DGII después de reintentar;
+ * el motivo viene en dgiiResponse.
+ */
+export const refreshPurchaseVoucherStatus = async ({ tenantId, voucherId }) => {
+  const voucher = await PurchaseVoucher.findOne({ where: { id: voucherId, tenantId } });
+
+  if (!voucher) throw new FiscalNumberError("Comprobante no encontrado.", 404);
+
+  if (!voucher.eNcf) {
+    throw new FiscalNumberError("Este comprobante todavía no tiene e-NCF; usa Reintentar.");
+  }
+
+  const usage = await getActiveFiscalUsage(tenantId, "purchase_voucher", voucher.id);
+  const result = await lookupInMSeller(tenantId, voucher.eNcf);
+
+  if (!result) {
+    return {
+      voucher,
+      status: "No encontrado",
+      messages: "El comprobante no aparece en el sistema de envío. Usa Reintentar o contacta a soporte.",
+    };
+  }
+
+  if (usage && usage.eNcf === voucher.eNcf) {
+    await applyMSellerResult(usage, result);
+    await persistPurchaseVoucherResult({ voucher, usage, result });
+  }
+
+  await voucher.reload();
+
+  return {
+    voucher,
+    status: result.status ? String(result.status) : voucher.electronicInvoiceStatus,
+    messages: extractDgiiMessages(result) || voucher.dgiiMessages || "",
+  };
 };

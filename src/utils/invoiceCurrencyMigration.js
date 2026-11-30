@@ -27,6 +27,10 @@ const TABLE_COLUMNS = {
   },
   FiscalNotes: CURRENCY_COLUMNS,
   Quotes: CURRENCY_COLUMNS,
+  // Mensajes de la DGII del comprobante de compras (E41)
+  PurchaseVouchers: {
+    dgiiMessages: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+  },
   // Retenciones del comprobante de compras (E41) para el 606
   Expenses: {
     itbisRetention: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
