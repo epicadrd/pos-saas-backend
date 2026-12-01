@@ -27,11 +27,45 @@ import {
   dateOnlyToDGII,
 } from "./fiscalSequenceService.js";
 import { splitConstructionCents, taxBaseFactor } from "../utils/taxBase.js";
+import { markDgiiIncident, noteDgiiResult } from "./dgiiHealth.js";
 
 // A partir de este monto la factura de consumo exige identificar al comprador
 const CONSUMER_ID_REQUIRED_FROM = 250000;
 
 const POS_SEND_TIMEOUT_MS = 25000;
+
+const MINUTE = 60 * 1000;
+
+// Un envío sin respuesta se verifica después de este tiempo, para no
+// cruzarse con un reintento que el usuario esté haciendo
+const UNCERTAIN_GRACE_MS = 5 * MINUTE;
+
+/*
+ * Ritmo de consulta de un e-CF sin respuesta final (recomendación de
+ * MSeller): pronto al principio y cada vez más espaciado. Las consultas
+ * van en lote, así que el costo es por empresa y no por comprobante.
+ */
+export const nextStatusCheckDelay = (checkCount, ageMs) => {
+  const early = [30 * 1000, 2 * MINUTE, 10 * MINUTE];
+
+  if (checkCount < early.length) return early[checkCount];
+  if (ageMs < 24 * 60 * MINUTE) return 20 * MINUTE;
+  if (ageMs < 72 * 60 * MINUTE) return 60 * MINUTE;
+
+  return 6 * 60 * MINUTE;
+};
+
+// Reenvío de un documento que no llegó: 1, 2, 5, 10, 20 y luego cada 30 min
+const resendDelay = (attempts) => ([1, 2, 5, 10, 20][attempts - 1] || 30) * MINUTE;
+
+// "Error" en MSeller no es un rechazo: no pudo entregarlo a la DGII y lo
+// reintenta solo. Se muestra así para que nadie rehaga el documento.
+export const RETRYING_STATUS = "Reintentando envío";
+
+const displayMSellerStatus = (rawStatus) => {
+  const text = String(rawStatus || "").trim();
+  return /^error$/i.test(text) ? RETRYING_STATUS : text;
+};
 
 const DISPLAY_STATUS = {
   RESERVED: "Pendiente",
@@ -129,18 +163,30 @@ const extractErrorMessage = (error) => {
  * el mismo número. "uncertain": no sabemos si lo recibió; antes de
  * reenviar hay que consultarlo.
  */
+/*
+ * - transient: no llegó y es pasajero (sin conexión, cuota, autenticación
+ *   caída); se reenvía solo.
+ * - uncertain: pudo haber llegado; se verifica antes de reenviar.
+ * - failed: MSeller rechazó la solicitud (datos); hay que corregir.
+ */
 const classifySendError = (error) => {
   const url = String(error?.config?.url || "");
-
-  // Si falló la autenticación, el documento nunca se envió
-  if (url.includes("/customer/authentication")) return "failed";
+  const isAuthentication = url.includes("/customer/authentication");
 
   if (error?.response) {
-    return error.response.status >= 500 ? "uncertain" : "failed";
+    const status = error.response.status;
+
+    if (status === 429 || status === 408) return "transient";
+    // Si falló la autenticación, el documento nunca se envió
+    if (isAuthentication) return status >= 500 ? "transient" : "failed";
+
+    return status >= 500 ? "uncertain" : "failed";
   }
 
+  if (isAuthentication) return error?.isAxiosError || error?.request ? "transient" : "failed";
+
   if (["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(error?.code)) {
-    return "failed";
+    return "transient";
   }
 
   if (error?.isAxiosError || error?.request) return "uncertain";
@@ -199,12 +245,21 @@ const lookupInMSeller = async (tenantId, eNcf) => {
 const applyMSellerResult = async (usage, result) => {
   const status = mapMSellerStatus(result?.status);
   const isFinal = status === "ACCEPTED" || status === "REJECTED";
+  const sentAt = usage.sentAt || new Date();
+
+  noteDgiiResult(usage, result);
 
   await usage.update({
     status,
     msellerStatus: result?.status ? String(result.status).slice(0, 60) : null,
-    sentAt: usage.sentAt || new Date(),
+    sentAt,
     resolvedAt: isFinal ? new Date() : null,
+    nextCheckAt: isFinal
+      ? null
+      : new Date(
+          Date.now() +
+            nextStatusCheckDelay(usage.checkCount || 0, Date.now() - new Date(sentAt).getTime())
+        ),
     lastError:
       status === "REJECTED"
         ? extractDgiiMessages(result) || "Rechazado por la DGII"
@@ -215,7 +270,7 @@ const applyMSellerResult = async (usage, result) => {
 };
 
 export const getDisplayStatus = (usage, result) =>
-  result?.status ? String(result.status) : DISPLAY_STATUS[usage.status];
+  result?.status ? displayMSellerStatus(result.status) : DISPLAY_STATUS[usage.status];
 
 export const getActiveFiscalUsage = (tenantId, documentType, documentId, transaction) =>
   FiscalNumberUsage.findOne({
@@ -938,6 +993,7 @@ const emitFiscalDocument = async ({
       attempts: usage.attempts + 1,
       lastAttemptAt: new Date(),
       lastError: null,
+      nextCheckAt: new Date(Date.now() + UNCERTAIN_GRACE_MS),
     });
 
     let result;
@@ -957,13 +1013,34 @@ const emitFiscalDocument = async ({
         }
       }
 
-      if (classifySendError(error) === "uncertain") {
-        await usage.update({ lastError: message });
+      const kind = classifySendError(error);
+
+      if (kind === "uncertain") {
+        markDgiiIncident();
+        await usage.update({
+          lastError: message,
+          nextCheckAt: new Date(Date.now() + UNCERTAIN_GRACE_MS),
+        });
 
         throw new FiscalNumberError(
-          `No se recibió confirmación para el e-NCF ${usage.eNcf}. Vuelve a intentarlo: antes de reenviar se verificará si ya fue recibido.`,
+          `No se recibió confirmación para el e-NCF ${usage.eNcf}. Aventra verificará en unos minutos si llegó y, si no, lo reenviará automáticamente con el mismo número.`,
           503,
           "ECF_UNCERTAIN"
+        );
+      }
+
+      // No llegó por una falla pasajera: queda reservado y se reenvía solo
+      if (kind === "transient") {
+        markDgiiIncident();
+        await usage.update({
+          lastError: message,
+          nextCheckAt: new Date(Date.now() + resendDelay(usage.attempts)),
+        });
+
+        throw new FiscalNumberError(
+          `No hubo conexión con el servicio de facturación electrónica. El e-NCF ${usage.eNcf} quedó reservado y Aventra lo enviará automáticamente.`,
+          503,
+          "ECF_RETRY_SCHEDULED"
         );
       }
 
@@ -998,7 +1075,7 @@ const emitFiscalDocument = async ({
 
 const markDocumentFailure = async (document, error) => {
   const status =
-    error?.code === "ECF_UNCERTAIN" || error?.code === "ECF_UNVERIFIED"
+    ["ECF_UNCERTAIN", "ECF_UNVERIFIED", "ECF_RETRY_SCHEDULED"].includes(error?.code)
       ? "Pendiente"
       : "Error";
 
@@ -1228,7 +1305,9 @@ export const syncInvoiceECFStatus = async ({ tenantId, electronicInvoice }) => {
     await applyMSellerResult(usage, result);
   }
 
-  const displayStatus = result?.status || electronicInvoice.status;
+  const displayStatus = result?.status
+    ? displayMSellerStatus(result.status)
+    : electronicInvoice.status;
 
   await electronicInvoice.update({
     status: displayStatus,
@@ -1263,6 +1342,14 @@ export const syncFiscalUsage = async (usage) => {
 
   if (!result) return false;
 
+  return applyFiscalUsageResult(usage, result);
+};
+
+/*
+ * Guarda una respuesta de MSeller (consulta individual, en lote o
+ * webhook) en el número y en su documento.
+ */
+export const applyFiscalUsageResult = async (usage, result) => {
   await applyMSellerResult(usage, result);
 
   if (usage.documentType === "invoice") {
@@ -1669,7 +1756,35 @@ export const refreshPurchaseVoucherStatus = async ({ tenantId, voucherId }) => {
 
   return {
     voucher,
-    status: result.status ? String(result.status) : voucher.electronicInvoiceStatus,
+    status: result.status ? displayMSellerStatus(result.status) : voucher.electronicInvoiceStatus,
     messages: extractDgiiMessages(result) || voucher.dgiiMessages || "",
   };
+};
+
+/*
+ * Reenvía un documento cuyo e-NCF quedó reservado sin llegar a MSeller
+ * (falla de conexión o envío sin confirmar). Usa el mismo número: el
+ * flujo de emisión verifica primero con MSeller que no lo tenga.
+ */
+const RESENDERS = {
+  invoice: (usage) =>
+    emitInvoiceECF({ tenantId: usage.tenantId, userId: usage.userId, invoiceId: usage.documentId }),
+  pos_sale: (usage) =>
+    emitPosSaleECF({ tenantId: usage.tenantId, userId: usage.userId, saleId: usage.documentId }),
+  fiscal_note: (usage) =>
+    emitFiscalNoteECF({ tenantId: usage.tenantId, userId: usage.userId, noteId: usage.documentId }),
+  purchase_voucher: (usage) =>
+    emitPurchaseVoucherECF({
+      tenantId: usage.tenantId,
+      userId: usage.userId,
+      voucherId: usage.documentId,
+    }),
+};
+
+export const resendFiscalUsage = async (usage) => {
+  const resend = RESENDERS[usage.documentType];
+  if (!resend) return false;
+
+  await resend(usage);
+  return true;
 };

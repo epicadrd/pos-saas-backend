@@ -176,7 +176,7 @@ const withMSellerSession = async (tenantId, request) => {
 export async function sendECFToMSeller(
   tenantId,
   payload,
-  { timeout = 60000 } = {}
+  { timeout = 90000 } = {}
 ) {
   return withMSellerSession(tenantId, async ({ token, configuration }) => {
     const response = await axios.post(
@@ -208,6 +208,30 @@ export async function getECFStatusFromMSeller(
           ecf: eNcf,
         },
         headers: {
+          Authorization: `Bearer ${token}`,
+          "x-api-key": configuration.apiKey,
+        },
+        timeout: 30000,
+      }
+    );
+
+    return response.data;
+  });
+}
+
+/*
+ * Estado de hasta 100 e-NCF en una sola solicitud: cuesta una sola
+ * consulta de la cuota mensual. Respuesta: { total, results: [{ ecf,
+ * status, found, data }] }.
+ */
+export async function getECFStatusesBatchFromMSeller(tenantId, ecfs) {
+  return withMSellerSession(tenantId, async ({ token, configuration }) => {
+    const response = await axios.post(
+      `${configuration.host}/documentos-ecf/status/batch`,
+      { ecfs },
+      {
+        headers: {
+          "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
           "x-api-key": configuration.apiKey,
         },

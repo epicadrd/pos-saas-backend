@@ -1,4 +1,5 @@
 import { ElectronicInvoice } from "../models/index.js";
+import { getDgiiHealth } from "../services/dgiiHealth.js";
 import {
   emitInvoiceECF,
   emitPosSaleECF,
@@ -108,3 +109,6 @@ export const syncElectronicInvoiceStatus = async (req, res) => {
     );
   }
 };
+
+// Si la DGII está intermitente, para avisar en el panel
+export const getDgiiStatus = (req, res) => res.json(getDgiiHealth());

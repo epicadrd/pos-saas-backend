@@ -7,6 +7,7 @@ import {
 } from "../models/index.js";
 import { decryptCertificateValue } from "../utils/certificateEncryption.js";
 import { todayInDR } from "../services/fiscalSequenceService.js";
+import { requestStatusCheck } from "../services/ecfStatusPoller.js";
 
 const SIGNATURE_MAX_AGE_SECONDS = 300;
 
@@ -90,6 +91,19 @@ export const handleEcfWebhook = async (req, res) => {
     }
 
     const event = JSON.parse(rawBody);
+
+    // Cambio de estado de un e-CF emitido: se consulta enseguida en vez de
+    // esperar el turno (el estado se confirma con MSeller, no con el aviso)
+    if (
+      !event.test &&
+      event.eventType === "DOCUMENT_STATUS_UPDATE" &&
+      event.environment === credential.environment
+    ) {
+      const eNcf =
+        event.eNCF || event.ecf || event.ncf || event.data?.ecf || event.data?.eNCF || event.document?.ecf;
+      await requestStatusCheck({ tenantId, eNcf });
+      return res.sendStatus(200);
+    }
 
     if (
       event.test ||

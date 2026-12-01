@@ -27,6 +27,11 @@ const TABLE_COLUMNS = {
   },
   FiscalNotes: CURRENCY_COLUMNS,
   Quotes: CURRENCY_COLUMNS,
+  // Ritmo de consultas y reenvíos automáticos de cada e-NCF
+  FiscalNumberUsages: {
+    nextCheckAt: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+    checkCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  },
   // Mensajes de la DGII del comprobante de compras (E41)
   PurchaseVouchers: {
     dgiiMessages: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },

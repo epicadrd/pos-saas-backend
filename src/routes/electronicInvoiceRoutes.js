@@ -3,12 +3,15 @@ import {
   emitElectronicInvoice,
   emitPosSaleElectronicInvoice,
   syncElectronicInvoiceStatus,
+  getDgiiStatus,
 } from "../controllers/electronicInvoiceController.js";
 
 import { protect } from "../middlewares/authMiddleware.js";
 import { requireActiveSubscription } from "../middlewares/subscriptionMiddleware.js";
 
 const router = express.Router();
+
+router.get("/dgii-status", protect, getDgiiStatus);
 
 router.post(
   "/invoice/:id/emit",

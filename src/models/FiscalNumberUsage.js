@@ -118,6 +118,19 @@ export const FiscalNumberUsage = sequelize.define(
       type: DataTypes.DATE,
       allowNull: true,
     },
+
+    // Próxima consulta automática (o reenvío) mientras no haya respuesta final
+    nextCheckAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+
+    // Consultas automáticas hechas; espacia las siguientes
+    checkCount: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
   },
   {
     tableName: "FiscalNumberUsages",
