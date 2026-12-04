@@ -22,8 +22,10 @@ import {
 import { validateLogoDataUrl } from "../utils/fileValidators.js";
 import { logSecurityEvent } from "../utils/securityLogger.js";
 import { logActivity } from "../utils/activityLogger.js";
-import { logger } from "../utils/secureLogger.js";
+import { getClientIp, logger } from "../utils/secureLogger.js";
 import { ECF_DISABLE_NOTICE } from "../config/ecfDisableNotice.js";
+import { sendEcfDisabledEmail } from "../utils/ecfDisableEmail.js";
+import { recordLegalAcceptance } from "../utils/legalAcceptance.js";
 
 const isProduction = process.env.NODE_ENV === "production";
 
@@ -130,6 +132,12 @@ export const register = async (req, res) => {
     const password = req.body.password;
     const email = sanitizeEmail(req.body.email);
 
+    if (req.body.termsAccepted !== true) {
+      return res.status(400).json({
+        message: "Debes aceptar los Términos y condiciones, la Política de privacidad y la Política de uso aceptable.",
+      });
+    }
+
     if (!businessName || !name || !email || !password) {
       return res.status(400).json({
         message: "Completa todos los campos obligatorios",
@@ -204,6 +212,9 @@ export const register = async (req, res) => {
         emailVerificationToken: verification.token,
         emailVerificationExpires: verification.expires,
       }, { transaction: registration });
+
+      // Constancia de la casilla de términos del registro
+      await recordLegalAcceptance({ user, req, source: "register", transaction: registration });
 
       user.rawVerificationToken = verification.token;
 
@@ -551,7 +562,7 @@ export const updateTenant = async (req, res) => {
     ) {
       return res.status(400).json({
         message:
-          "Para desactivar la facturación electrónica debes aceptar el aviso de responsabilidad ante la DGII.",
+          "Para desactivar la facturación electrónica debes aceptar el aviso vigente de responsabilidad ante la DGII y la exoneración de EPICA SRL. Vuelve a intentarlo para verlo.",
       });
     }
 
@@ -621,7 +632,7 @@ export const updateTenant = async (req, res) => {
               : tenant.defaultInvoiceNotes,
       });
 
-    // Constancia visible para la empresa de quién encendió o apagó el e-CF
+    // Constancia interna (solo la ve el panel de Aventra) de quién encendió o apagó el e-CF
     if (previousTenantData.electronicInvoicingEnabled !== tenant.electronicInvoicingEnabled) {
       const disabled = tenant.electronicInvoicingEnabled !== true;
 
@@ -631,10 +642,13 @@ export const updateTenant = async (req, res) => {
         module: "invoices",
         action: disabled ? "DISABLE_ECF" : "ENABLE_ECF",
         description: disabled
-          ? `${req.user.email} desactivó la facturación electrónica y aceptó el aviso de responsabilidad ante la DGII`
+          ? `${req.user.email} desactivó la facturación electrónica, aceptó el aviso de responsabilidad ante la DGII y exoneró a EPICA SRL de toda responsabilidad`
           : `${req.user.email} activó la facturación electrónica`,
         metadata: {
           electronicInvoicingEnabled: tenant.electronicInvoicingEnabled,
+          userEmail: req.user.email,
+          ipAddress: getClientIp(req),
+          userAgent: req.headers["user-agent"] || null,
           ...(disabled
             ? {
                 ecfDisableAccepted: true,
@@ -646,6 +660,11 @@ export const updateTenant = async (req, res) => {
             : {}),
         },
       });
+
+      // Constancia por correo; no espera el envío para responder
+      if (disabled) {
+        sendEcfDisabledEmail({ tenant, user: req.user, ipAddress: getClientIp(req) });
+      }
     }
 
     await logSecurityEvent({

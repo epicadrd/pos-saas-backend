@@ -16,6 +16,7 @@ import { PurchaseOrderItem } from "./PurchaseOrderItem.js";
 import { Customer } from "./Customer.js";
 import { Supplier } from "./Supplier.js";
 import { ActivityLog } from "./ActivityLog.js";
+import { LegalAcceptance } from "./LegalAcceptance.js";
 import { Expense } from "./Expense.js";
 import { SecurityLog } from "./SecurityLog.js";
 import { AccessLog } from "./AccessLog.js";
@@ -224,6 +225,7 @@ export {
   Supplier,
   DeliveryNoteItem,
   ActivityLog,
+  LegalAcceptance,
   Expense,
   SecurityLog,
   AccessLog,
